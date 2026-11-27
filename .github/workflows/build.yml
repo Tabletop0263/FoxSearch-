@@ -1,0 +1,67 @@
+name: Build FoxSearch
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Official devkitPro image: devkitARM + dkp-pacman preinstalled
+    container: devkitpro/devkitarm:latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install 3DS libraries (libctru, citro2d, citro3d)
+        run: |
+          dkp-pacman -Syu --noconfirm
+          dkp-pacman -S --noconfirm 3ds-dev
+
+      - name: Fetch QuickJS if not vendored
+        run: |
+          if [ ! -f source/quickjs/quickjs.c ]; then
+            apt-get update && apt-get install -y git
+            rm -rf source/quickjs
+            git clone --depth 1 https://github.com/bellard/quickjs.git source/quickjs
+          fi
+
+      - name: Build .3dsx (runs on Old and New 3DS)
+        run: make -j"$(nproc)"
+
+      - name: Build .cia (only if CIA tooling is in the repo)
+        run: |
+          if [ -f cia_assets/build_cia.sh ] && [ -f cia_assets/gen_assets.py ]; then
+            apt-get update && apt-get install -y python3 python3-pil
+            make cia
+          else
+            echo "cia_assets/ not present - skipping CIA"
+          fi
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FoxSearch
+          path: |
+            FoxSearch.3dsx
+            FoxSearch.cia
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FoxSearch
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            FoxSearch.3dsx
+            FoxSearch.cia
